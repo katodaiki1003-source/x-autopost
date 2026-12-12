@@ -1,0 +1,5 @@
+buffer_key.txt
+*.log
+posts/
+prompts/
+__pycache__/
