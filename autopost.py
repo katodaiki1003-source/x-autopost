@@ -85,9 +85,14 @@ def write_post(prompt):
 
 # ---------- Buffer API ----------
 def buffer(query):
-    key = os.environ.get("BUFFER_API_KEY") or (HERE / "buffer_key.txt").read_text(encoding="utf-8").strip()
-    req = urllib.request.Request("https://api.buffer.com", data=json.dumps({"query": query}).encode(),
-                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    # キーの置き場所：環境変数 → buffer_key.txt。どちらもなければクラウドの「ネットワークシークレット」が
+    # 通信の途中で Authorization ヘッダーを付けるので、ここでは付けずに送る
+    kf = HERE / "buffer_key.txt"
+    key = os.environ.get("BUFFER_API_KEY") or (kf.read_text(encoding="utf-8").strip() if kf.exists() else "")
+    headers = {"Content-Type": "application/json", "User-Agent": "x-autopost"}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    req = urllib.request.Request("https://api.buffer.com", data=json.dumps({"query": query}).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=60) as res:
         data = json.loads(res.read().decode())
     if data.get("errors"):
