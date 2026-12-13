@@ -109,6 +109,23 @@ def list_channels():
             print("  チャンネル:", c["service"], c["name"], "channelId =", c["id"])
 
 
+def scheduled_times():
+    """Buffer に予約済みの投稿の時刻（UTC文字列 'YYYY-MM-DDTHH:MM'）の集合。二重予約を防ぐために使う"""
+    try:
+        orgs = buffer("query { account { organizations { id } } }")["account"]["organizations"]
+        times = set()
+        for o in orgs:
+            q = ('query { posts(input: { organizationId: %s, filter: { status: [scheduled] } }, first: 50) '
+                 '{ edges { node { dueAt } } } }' % json.dumps(o["id"]))
+            for e in buffer(q)["posts"]["edges"]:
+                if e["node"].get("dueAt"):
+                    times.add(e["node"]["dueAt"][:16])
+        return times
+    except Exception as e:
+        log(f"予約済み一覧を取れませんでした（重複チェックなしで続けます）: {e}")
+        return set()
+
+
 def schedule(text, due):
     channel = os.environ.get("BUFFER_CHANNEL_ID") or (HERE / "buffer_channel.txt").read_text(encoding="utf-8").strip()
     due_utc = due.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
@@ -142,11 +159,12 @@ def main():
     out_file = POSTS / f"{post_date}.json"
     done = json.loads(out_file.read_text(encoding="utf-8")) if out_file.exists() else {}
     now = datetime.datetime.now(JST)
+    taken = scheduled_times() if a.post else set()
 
     for key, label, hour in SLOTS:
         slot = done.get(label, {})
         due = datetime.datetime.combine(post_date, datetime.time(hour), JST)
-        if a.post and slot.get("buffer_id"):
+        if a.post and (slot.get("buffer_id") or due.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M") in taken):
             log(f"{post_date} {label}: 予約済みのためスキップ")
             continue
         if a.post and due <= now + datetime.timedelta(minutes=10):
@@ -183,10 +201,14 @@ def cloud(a):
     if over or missing:
         raise RuntimeError(f"予約していません。文字数オーバー: {over}（上限280）／空の枠: {missing}。直して再実行してください")
     now = datetime.datetime.now(JST)
+    taken = scheduled_times()
     for _, label, hour in SLOTS:
         due = datetime.datetime.combine(post_date, datetime.time(hour), JST)
         if due <= now + datetime.timedelta(minutes=10):
             log(f"{post_date} {label}: 予約時刻を過ぎているためスキップ")
+            continue
+        if due.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M") in taken:
+            log(f"{post_date} {label}: {due:%m/%d %H:%M} はすでに予約があるためスキップ")
             continue
         text = re.sub(r"\n\s*\n+", "\n", posts[label].strip())
         pid = schedule(text, due)
